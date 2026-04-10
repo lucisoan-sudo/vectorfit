@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>VectoFit Pro CAD | Sistema Industrial Corregido</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+    <style>
+        :root { --accent: #00ff9d; --bg: #0d1117; --panel: #161b22; --border: #30363d; }
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: 'Segoe UI', sans-serif; background: var(--bg); color: #fff; display: flex; height: 100vh; overflow: hidden; }
+        
+        /* Sidebar Industrial */
+        aside { width: 380px; background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 15px; }
+        .card { background: rgba(255,255,255,0.03); border: 1px solid var(--border); padding: 15px; border-radius: 8px; }
+        h3 { font-size: 11px; color: var(--accent); text-transform: uppercase; margin: 0 0 10px 0; letter-spacing: 2px; }
+        
+        label { display: block; font-size: 10px; color: #8b949e; margin-bottom: 5px; text-transform: uppercase; font-weight: bold; }
+        input, select { width: 100%; background: #0d1117; border: 1px solid var(--border); color: #fff; padding: 10px; border-radius: 4px; font-family: monospace; margin-bottom: 10px; }
+        
+        .btn-main { background: var(--accent); color: #0d1117; border: none; padding: 16px; font-weight: 900; cursor: pointer; text-transform: uppercase; border-radius: 4px; width: 100%; transition: 0.2s; }
+        .btn-main:hover { filter: brightness(1.1); box-shadow: 0 0 15px rgba(0,255,157,0.3); }
+
+        .upload-box { border: 2px dashed #444; padding: 15px; text-align: center; cursor: pointer; color: #888; font-size: 11px; border-radius: 6px; }
+        .upload-box:hover { border-color: var(--accent); color: #fff; }
+
+        /* Workspace */
+        main { flex: 1; background: #010409; position: relative; display: flex; align-items: center; justify-content: center; }
+        #canvas-area { border: 1px solid #333; background: #010409; }
+        .status { position: absolute; bottom: 15px; left: 15px; font-size: 10px; color: #444; }
+    </style>
+</head>
+<body>
+
+<aside>
+    <div class="card">
+        <h3>1. Calco de Boceto</h3>
+        <div class="upload-box" onclick="document.getElementById('file-in').click()">
+            CLIC PARA CARGAR BOCETO (JPG/PNG)
+        </div>
+        <input type="file" id="file-in" hidden accept="image/*">
+        <label style="margin-top:10px;">Transparencia del Calco</label>
+        <input type="range" id="alpha" min="0" max="1" step="0.1" value="0.5">
+    </div>
+
+    <div class="card">
+        <h3>2. Trazado y Tallas</h3>
+        <label>Pieza de Producción</label>
+        <select id="p-type">
+            <option value="blusa_del">Blusa - Delantero Anatómico</option>
+            <option value="blusa_esp">Blusa - Espalda Técnica</option>
+            <option value="manga">Manga - Copa Industrial</option>
+            <option value="pantalon">Pantalón - Curva de Tiro</option>
+            <option value="cuello">Cuello - Camisero Real</option>
+        </select>
+        <label>Contorno (cm)</label>
+        <input type="number" id="p-cont" value="96">
+        <label>Largo (cm)</label>
+        <input type="number" id="p-larg" value="60">
+    </div>
+
+    <div class="card">
+        <h3>3. Parámetros de Costura</h3>
+        <label>Margen de Costura (cm)</label>
+        <input type="number" id="p-seam" value="1" step="0.5">
+        <div style="font-size: 11px; display:flex; flex-direction:column; gap:8px;">
+            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="p-notches" checked> Generar Piquetes</label>
+            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="p-grain" checked> Hilo de Tela</label>
+        </div>
+    </div>
+
+    <button class="btn-main" onclick="processPattern()">GENERAR PATRÓN MAESTRO</button>
+</aside>
+
+<main>
+    <div id="canvas-area">
+        <canvas id="c"></canvas>
+    </div>
+    <div class="status">VECTOFIT INDUSTRIAL | ENGINE V17 | ESCALA 1:1</div>
+</main>
+
+<script>
+    let canvas;
+    let sketchImg = null;
+    let patternGroup = null;
+
+    // Inicialización forzada al cargar la ventana
+    window.onload = () => {
+        canvas = new fabric.Canvas('c', { width: 600, height: 750 });
+        processPattern(); // Generar uno inicial
+    };
+
+    // --- CARGADOR DE BOCETO ---
+    document.getElementById('file-in').onchange = (e) => {
+        const file = e.target.files[0];
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            fabric.Image.fromURL(event.target.result, (img) => {
+                if(sketchImg) canvas.remove(sketchImg);
+                img.scaleToWidth(500);
+                img.set({ left: 300, top: 375, originX: 'center', originY: 'center', opacity: 0.5 });
+                sketchImg = img;
+                canvas.add(img);
+                img.sendToBack();
+            });
+        };
+        reader.readAsDataURL(file);
+    };
+
+    document.getElementById('alpha').oninput = (e) => {
+        if(sketchImg) { sketchImg.set('opacity', parseFloat(e.target.value)); canvas.renderAll(); }
+    };
+
+    // --- MOTOR DE GEOMETRÍA REAL ---
+    function processPattern() {
+        if(!canvas) return;
+        if(patternGroup) canvas.remove(patternGroup);
+
+        const type = document.getElementById('p-type').value;
+        const cont = parseFloat(document.getElementById('p-cont').value);
+        const larg = parseFloat(document.getElementById('p-larg').value);
+        const seam = parseFloat(document.getElementById('p-seam').value);
+        
+        const f = 4.7; // Factor de conversión técnico
+        const s = seam * f;
+        let d = ""; let pts = [];
+
+        // Lógica de trazado con "Flojedad Industrial" (+2cm)
+        if(type.startsWith('blusa')) {
+            const b4 = (cont/4 + 2) * f;
+            const esc = (cont/16 + 1) * f;
+            const sisa = 21 * f;
+            const h = larg * f;
+            const profEsc = type === 'blusa_del' ? esc + 15 : 10;
+
+            d = `M 100 50 C 100 ${50+profEsc}, ${100+esc} ${50+profEsc}, ${100+esc} ${50+profEsc} L ${100+esc+50} 70 C ${110+b4} 130, ${110+b4} 170, ${110+b4} ${50+sisa} L ${100+b4-20} ${h} L 100 ${h} Z`;
+            pts = [{x: 110+b4, y: 50+sisa}, {x: 100, y: h*0.6}];
+        } 
+        else if(type === 'manga') {
+            const bH = (cont/3.5) * f; 
+            const cH = (cont/8 + 3) * f;
+            const h = larg * f;
+            d = `M 250 50 C 330 50, 360 ${50+cH}, 360 ${50+cH} L 310 ${h} L 190 ${h} L 140 ${50+cH} C 140 ${50+cH}, 170 50, 250 50 Z`;
+            pts = [{x: 250, y: 50}, {x: 140, y: 50+cH}, {x: 360, y: 50+cH}];
+        }
+        else if(type === 'pantalon') {
+            const h4 = (cont/4) * f;
+            const av = (cont/18) * f;
+            const h = larg * f * 1.5;
+            d = `M 150 50 L ${150+h4} 50 C ${150+h4+20} 150, ${150+h4} 220, ${150+h4} 280 L ${150+h4-25} ${h} L 150 ${h} L 150 280 C ${150-av} 280, ${150-av} 230, 150 230 Z`;
+            pts = [{x: 150, y: 230}, {x: 150+h4, y: 280}];
+        } else { // Cuello Real
+            const c2 = (cont/2) * f;
+            d = `M 50 150 Q ${50+c2/2} 145, ${50+c2} 140 L ${50+c2} 175 Q ${50+c2/2} 180, 50 185 Z M 50 135 L ${50+c2} 125 L ${50+c2+20} 70 L 50 85 Z`;
+        }
+
+        const items = [];
+        // Línea de Aguja (Verde)
+        items.push(new fabric.Path(d, { fill: 'rgba(0, 255, 157, 0.05)', stroke: '#00ff9d', strokeWidth: 1.5 }));
+        // Línea de Corte (Offset Punteado)
+        items.push(new fabric.Path(d, { fill: 'transparent', stroke: '#555', strokeWidth: 1, strokeDashArray: [5, 5], scaleX: 1.05, scaleY: 1.05, originX: 'center', originY: 'center' }));
+
+        if(document.getElementById('p-notches').checked) {
+            pts.forEach(p => items.push(new fabric.Line([p.x-7, p.y, p.x+7, p.y], { stroke: '#ff3d00', strokeWidth: 2 })));
+        }
+
+        if(document.getElementById('p-grain').checked) {
+            items.push(new fabric.Line([120, 100, 120, 300], { stroke: '#aaa', strokeWidth: 1 }));
+            items.push(new fabric.Triangle({ left: 120, top: 100, width: 8, height: 8, fill: '#aaa', originX: 'center' }));
+        }
+
+        patternGroup = new fabric.Group(items, { left: 300, top: 375, originX: 'center', originY: 'center' });
+        canvas.add(patternGroup);
+        canvas.renderAll();
+    }
+</script>
+</body>
+</html>
